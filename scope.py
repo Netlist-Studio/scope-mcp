@@ -27,7 +27,8 @@ class Scope:
         return self.inst.query(cmd).strip()
 
     def write(self, cmd: str) -> None:
-        self.inst.write(cmd)
+        if cmd.strip():
+            self.inst.write(cmd)
 
     def idn(self) -> str:
         return self.query("*IDN?")
@@ -117,10 +118,13 @@ class Scope:
             "negative": "NEGative",
             "either": "EITHer",
         }
+        # Set mode first so the scope transitions out of any serial bus mode
         self.write(f":TRIGger:MODE {mode.upper()}")
-        self.write(f":TRIGger:EDGE:SOURce CHANnel{source}")
-        self.write(f":TRIGger:EDGE:LEVel {level}")
-        self.write(f":TRIGger:EDGE:SLOPe {slope_map.get(slope.lower(), 'POSitive')}")
+        if mode.lower() == "edge":
+            # Source before level — scope validates level against source's scale
+            self.write(f":TRIGger:EDGE:SOURce CHANnel{source}")
+            self.write(f":TRIGger:EDGE:SLOPe {slope_map.get(slope.lower(), 'POSitive')}")
+            self.write(f":TRIGger:EDGE:LEVel {level}")
 
     def get_trigger(self) -> dict:
         return {
@@ -230,6 +234,85 @@ class Scope:
             },
         }
 
+    # ---------------------------------------------------------- serial decode
+
+    def setup_uart(
+        self,
+        bus: int = 1,
+        rx_channel: int = 1,
+        baud: int = 115200,
+        data_bits: int = 8,
+        parity: str = "NONE",
+        stop_bits: float = 1,
+        polarity: str = "NORMAL",
+        tx_channel: int | None = None,
+    ) -> None:
+        """
+        Configure a bus for UART decode.
+        polarity: NORMAL (idle high, RS-232) or INVERTED (idle low, TTL/CMOS common).
+        """
+        b = f"SBUS{bus}"
+        self.write(f":{b}:MODE UART")
+        self.write(f":{b}:UART:SOURce:RX CHANnel{rx_channel}")
+        if tx_channel is not None:
+            self.write(f":{b}:UART:SOURce:TX CHANnel{tx_channel}")
+        self.write(f":{b}:UART:BAUDrate {baud}")
+        self.write(f":{b}:UART:PARity {parity.upper()}")
+        self.write(f":{b}:UART:BITorder LSBFirst")
+        self.write(f":{b}:DISPlay ON")
+
+    def setup_uart_trigger(
+        self,
+        bus: int = 1,
+        trigger_on: str = "RXSTART",
+        data_value: int | None = None,
+    ) -> None:
+        """
+        Trigger on a UART event.
+        trigger_on: RXSTART | TXSTART | RXDATA | TXDATA | RXPARITY | TXPARITY
+        data_value: byte value to match when trigger_on is RXDATA or TXDATA.
+        """
+        self.write(f":TRIGger:MODE SBUS{bus}")
+        t = trigger_on.upper()
+        self.write(f":TRIGger:SBUS{bus}:UART:TYPE {t}")
+        if data_value is not None and t in ("RXDATA", "TXDATA"):
+            self.write(f":TRIGger:SBUS{bus}:UART:DATA #h{data_value:02X}")
+
+    def get_serial_data(self, bus: int = 1) -> dict:
+        """
+        Trigger a single capture, wait for the scope to stop,
+        then read decoded frames from the lister.
+        """
+        import time
+        self.write("*CLS")
+        self.write(":LISTer:DISPlay ON")
+        self.write(":SINGle")
+        # Poll until RUN bit (bit 3) clears — scope has stopped
+        for _ in range(100):
+            cond = int(self.query(":OPERegister:CONDition?"))
+            if not (cond & 8):
+                break
+            time.sleep(0.1)
+        self.inst.write(":LISTer:DATA?")
+        raw_bytes = self._read_ieee_block()
+        text = raw_bytes.decode("utf-8", errors="ignore")
+        rows = [r.strip() for r in text.splitlines() if r.strip()]
+        return {"bus": bus, "rows": rows, "n_frames": max(0, len(rows) - 1)}
+
+    def get_bus_state(self, bus: int = 1) -> dict:
+        """Return current bus configuration."""
+        b = f"SBUS{bus}"
+        return {
+            "bus": bus,
+            "mode": self.query(f":{b}:MODE?"),
+            "display": self.query(f":{b}:DISPlay?"),
+            "baud": self.query(f":{b}:UART:BAUDrate?"),
+            "rx_source": self.query(f":{b}:UART:SOURce:RX?"),
+            "tx_source": self.query(f":{b}:UART:SOURce:TX?"),
+            "parity": self.query(f":{b}:UART:PARity?"),
+            "bit_order": self.query(f":{b}:UART:BITorder?"),
+        }
+
     # ---------------------------------------------------------- screenshot
 
     def screenshot(self) -> bytes:
@@ -239,23 +322,11 @@ class Scope:
 
     def _read_ieee_block(self) -> bytes:
         """
-        Read an IEEE 488.2 definite-length binary block response.
-        Reads by exact byte count so binary payloads containing newlines
-        don't get cut short by the read terminator.
-        Consumes the trailing newline the scope sends after the block so
-        the scope doesn't get stuck showing "remote operation in progress".
+        Read an IEEE 488.2 definite-length binary block response using
+        PyVISA's native reader, which handles the header and termination
+        character correctly without leaving ghost bytes in the buffer.
         """
-        # '#' + single digit giving the number of length digits
-        header = self.inst.read_bytes(2)
-        n_digits = int(chr(header[1]))
-        n_bytes = int(self.inst.read_bytes(n_digits))
-        data = self.inst.read_bytes(n_bytes)
-        # Consume trailing EOM newline
-        try:
-            self.inst.read_bytes(1)
-        except Exception:
-            pass
-        return bytes(data)
+        return bytes(self.inst.read_binary_values(datatype="B", container=bytes))
 
     # ---------------------------------------------------------- state
 

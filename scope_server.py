@@ -224,6 +224,83 @@ def scope_waveform(
     return get_scope().get_waveform(channel, max_points)
 
 
+# ------------------------------------------------------------------ serial decode
+
+@mcp.tool()
+def scope_serial_setup_uart(
+    bus: Literal[1, 2] = 1,
+    rx_channel: Literal[1, 2, 3, 4] = 1,
+    baud: int = 115200,
+    data_bits: Literal[5, 6, 7, 8] = 8,
+    parity: Literal["NONE", "EVEN", "ODD"] = "NONE",
+    stop_bits: Literal[1, 1.5, 2] = 1,
+    polarity: Literal["NORMAL", "INVERTED"] = "NORMAL",
+    tx_channel: Literal[1, 2, 3, 4] | None = None,
+) -> str:
+    """
+    Configure a bus for UART/RS-232 serial decode.
+
+    Args:
+        bus: Bus number (1 or 2).
+        rx_channel: Channel connected to RX line.
+        baud: Baud rate (e.g. 9600, 115200).
+        data_bits: Number of data bits (5-8).
+        parity: Parity: NONE, EVEN, or ODD.
+        stop_bits: Stop bits: 1, 1.5, or 2.
+        polarity: NORMAL = idle high (RS-232 after level shifter).
+                  INVERTED = idle low (raw TTL/CMOS UART).
+        tx_channel: Optional channel connected to TX line.
+    """
+    get_scope().setup_uart(bus, rx_channel, baud, data_bits, parity, stop_bits, polarity, tx_channel)
+    tx = f", TX=CH{tx_channel}" if tx_channel else ""
+    return f"BUS{bus}: UART {baud} baud, {data_bits}{parity[0]}1 on CH{rx_channel}{tx}, polarity={polarity}"
+
+
+@mcp.tool()
+def scope_serial_trigger(
+    bus: Literal[1, 2] = 1,
+    trigger_on: Literal["RXSTART", "TXSTART", "RXDATA", "TXDATA", "RXPARITY", "TXPARITY"] = "RXSTART",
+    data_value: int | None = None,
+) -> str:
+    """
+    Trigger on a UART serial event.
+
+    Args:
+        bus: Bus number to trigger on.
+        trigger_on: Event to trigger on:
+            RXSTART / TXSTART – start bit on RX or TX
+            RXDATA  / TXDATA  – specific data byte (set data_value)
+            RXPARITY/ TXPARITY– parity error
+        data_value: Byte value (0-255) to match when trigger_on is RXDATA or TXDATA.
+    """
+    get_scope().setup_uart_trigger(bus, trigger_on, data_value)
+    suffix = f" value=0x{data_value:02X}" if data_value is not None else ""
+    return f"Trigger: BUS{bus} {trigger_on}{suffix}"
+
+
+@mcp.tool()
+def scope_serial_read(bus: Literal[1, 2] = 1) -> dict:
+    """
+    Read decoded serial frames from the scope lister.
+    Capture a waveform first (scope_single or scope_run) so there is data to decode.
+
+    Args:
+        bus: Bus number to read from.
+    """
+    return get_scope().get_serial_data(bus)
+
+
+@mcp.tool()
+def scope_serial_state(bus: Literal[1, 2] = 1) -> dict:
+    """
+    Return current serial bus configuration.
+
+    Args:
+        bus: Bus number to query.
+    """
+    return get_scope().get_bus_state(bus)
+
+
 # ------------------------------------------------------------------ screenshot
 
 @mcp.tool()
