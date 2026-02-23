@@ -5,16 +5,13 @@ All SCPI commands live here; scope_server.py exposes them as MCP tools.
 import numpy as np
 import pyvisa
 
-SCOPE_IP = "10.42.0.190"
-RESOURCE_STRING = f"TCPIP0::{SCOPE_IP}::inst0::INSTR"
-
 # 9.9E+37 is Keysight's sentinel for "no measurement / out of range"
 NO_MEASUREMENT = 9.9e37
 NO_MEASUREMENT_THRESHOLD = 9.0e37
 
 
 class Scope:
-    def __init__(self, ip: str = SCOPE_IP, timeout_ms: int = 10_000):
+    def __init__(self, ip: str, timeout_ms: int = 10_000):
         rm = pyvisa.ResourceManager("@py")
         self.inst = rm.open_resource(f"TCPIP0::{ip}::inst0::INSTR")
         self.inst.timeout = timeout_ms

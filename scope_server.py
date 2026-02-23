@@ -1,9 +1,19 @@
 """
 MCP server exposing Keysight MSOX2024A oscilloscope controls.
-Run via:  .venv/bin/python scope_server.py
-Add to Claude Code:  claude mcp add scope -- /path/to/.venv/bin/python /path/to/scope_server.py
+
+Run via:
+    .venv/bin/python scope_server.py --host 192.168.1.100
+
+The scope IP can also be supplied via the SCOPE_IP environment variable:
+    SCOPE_IP=192.168.1.100 .venv/bin/python scope_server.py
+
+Add to Claude Code:
+    claude mcp add scope -- /path/to/.venv/bin/python /path/to/scope_server.py --host 192.168.1.100
 """
+import argparse
 import base64
+import os
+import sys
 from typing import Literal
 
 from fastmcp import FastMCP
@@ -20,12 +30,13 @@ mcp = FastMCP("msox2024a", instructions=(
 ))
 
 _scope: Scope | None = None
+_scope_ip: str = ""
 
 
 def get_scope() -> Scope:
     global _scope
     if _scope is None:
-        _scope = Scope()
+        _scope = Scope(_scope_ip)
     return _scope
 
 
@@ -332,4 +343,17 @@ def scope_state() -> dict:
 # ------------------------------------------------------------------ entry point
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="MCP server for Keysight MSOX2024A oscilloscope")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("SCOPE_IP", ""),
+        help="Oscilloscope IP address (or set SCOPE_IP env var)",
+    )
+    args, _ = parser.parse_known_args()
+
+    if not args.host:
+        print("Error: oscilloscope IP address required. Use --host <ip> or set SCOPE_IP.", file=sys.stderr)
+        sys.exit(1)
+
+    _scope_ip = args.host
     mcp.run()
